@@ -54,6 +54,14 @@ export type DashboardSuggestion = {
   action: string
 }
 
+export type SyncSource = {
+  id: 'codeforces' | 'atcoder' | 'cses' | 'local'
+  name: string
+  status: 'planned' | 'manual' | 'ready'
+  description: string
+  nextStep: string
+}
+
 export const localUser = {
   id: 'local-user',
   name: '我',
@@ -81,6 +89,37 @@ export const errorTypes = [
 ]
 
 export const domains: Domain[] = ['DP', '树', '图论', '数论', '数据结构']
+
+export const syncSources: SyncSource[] = [
+  {
+    id: 'codeforces',
+    name: 'Codeforces',
+    status: 'planned',
+    description: '优先接入官方 problemset.problems，用 sourceTags 保留平台原始标签。',
+    nextStep: '后端同步任务写入 SQLite，再进入外部题库池。',
+  },
+  {
+    id: 'atcoder',
+    name: 'AtCoder Problems',
+    status: 'planned',
+    description: '使用 AtCoder Problems 数据源，保留 contest、task、难度和标签。',
+    nextStep: '先做只读同步，再人工绑定到个人知识点。',
+  },
+  {
+    id: 'cses',
+    name: 'CSES',
+    status: 'manual',
+    description: '如果没有稳定官方 API，先维护精选清单或解析公开题单。',
+    nextStep: '保留导入入口，避免把 CSES 写死在组件里。',
+  },
+  {
+    id: 'local',
+    name: '本地自定义',
+    status: 'ready',
+    description: '用于记录训练营题、课堂题、自己整理的模板题。',
+    nextStep: '先支持手动录入，后续支持 JSON 导入导出。',
+  },
+]
 
 export const topics: Topic[] = [
   {

@@ -14,6 +14,7 @@ import {
   readStorage,
   seedRecords,
   statusLabel,
+  syncSources,
   topics,
   writeStorage,
   type Domain,
@@ -43,6 +44,8 @@ function App() {
   const [topicTab, setTopicTab] = useState<TopicTab>('理解')
   const [records, setRecords] = useState<PracticeRecord[]>(() => readStorage('coach.practice.records', seedRecords))
   const [dark, setDark] = useState(() => readStorage('coach.theme.dark', false))
+  const [authRequired, setAuthRequired] = useState(() => readStorage('coach.auth.required', false))
+  const [unlocked, setUnlocked] = useState(() => !readStorage('coach.auth.required', false))
 
   const selectedTopic = getTopicById(selectedTopicId)
   const selectedProblems = getProblemsByTopic(selectedTopicId)
@@ -58,6 +61,10 @@ function App() {
     writeStorage('coach.theme.dark', dark)
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
   }, [dark])
+
+  useEffect(() => {
+    writeStorage('coach.auth.required', authRequired)
+  }, [authRequired])
 
   function chooseTopic(topic: Topic) {
     setSelectedTopicId(topic.id)
@@ -89,6 +96,27 @@ function App() {
 
     setRecords((current) => [record, ...current])
     event.currentTarget.reset()
+  }
+
+  function unlock(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const data = new FormData(event.currentTarget)
+    const passphrase = String(data.get('passphrase') || '')
+    if (passphrase.trim().length >= 4) {
+      setUnlocked(true)
+      return
+    }
+
+    event.currentTarget.reportValidity()
+  }
+
+  function updateAuthRequired(value: boolean) {
+    setAuthRequired(value)
+    if (!value) setUnlocked(true)
+  }
+
+  if (authRequired && !unlocked) {
+    return <LoginGate onUnlock={unlock} />
   }
 
   return (
@@ -160,7 +188,27 @@ function App() {
         {view === 'visualize' && <Visualization topic={selectedTopic} />}
         {view === 'training' && <Training records={records} onAddRecord={addRecord} />}
         {view === 'report' && <Report report={report} records={records} />}
-        {view === 'settings' && <Settings />}
+        {view === 'settings' && <Settings authRequired={authRequired} onAuthRequiredChange={updateAuthRequired} onLock={() => setUnlocked(false)} />}
+      </section>
+    </main>
+  )
+}
+
+function LoginGate({ onUnlock }: { onUnlock: (event: FormEvent<HTMLFormElement>) => void }) {
+  return (
+    <main className="login-shell">
+      <section className="login-panel">
+        <p className="eyebrow">Coach Tongguan</p>
+        <h1>个人访问入口</h1>
+        <p>服务器部署时使用轻量口令保护；本地开发可以在设置里关闭。</p>
+        <form className="login-form" onSubmit={onUnlock}>
+          <label>
+            个人口令
+            <input name="passphrase" minLength={4} type="password" placeholder="输入任意 4 位以上口令进入" required />
+          </label>
+          <button className="primary-button" type="submit">进入工作台</button>
+        </form>
+        <span>当前只是前端访问壳，后续接入后端鉴权和会话。</span>
       </section>
     </main>
   )
@@ -473,21 +521,47 @@ function Report({ report, records }: { report: string; records: PracticeRecord[]
   )
 }
 
-function Settings() {
+function Settings({
+  authRequired,
+  onAuthRequiredChange,
+  onLock,
+}: {
+  authRequired: boolean
+  onAuthRequiredChange: (value: boolean) => void
+  onLock: () => void
+}) {
   return (
     <section className="settings-grid">
       <div className="panel">
         <p className="eyebrow">Access</p>
         <h3>单用户部署预留</h3>
         <p>本地开发默认免登录；服务器部署时启用个人密码入口。当前前端已经按 `local-user` 组织数据，后续可迁移到后端鉴权。</p>
+        <div className="setting-row">
+          <div>
+            <strong>个人口令入口</strong>
+            <span>{authRequired ? '已启用，下次访问需要解锁' : '已关闭，本地开发直接进入工作台'}</span>
+          </div>
+          <label className="inline-toggle">
+            <input type="checkbox" checked={authRequired} onChange={(event) => onAuthRequiredChange(event.target.checked)} />
+            <span>{authRequired ? '启用' : '关闭'}</span>
+          </label>
+        </div>
+        <button disabled={!authRequired} onClick={onLock}>立即锁定</button>
       </div>
       <div className="panel">
         <p className="eyebrow">Problem Sync</p>
         <h3>动态题库预留</h3>
-        <div className="sync-list">
-          <button disabled>同步 Codeforces</button>
-          <button disabled>同步 AtCoder Problems</button>
-          <button disabled>导入 CSES 题单</button>
+        <div className="sync-source-list">
+          {syncSources.map((source) => (
+            <article key={source.id} className="sync-source">
+              <div>
+                <strong>{source.name}</strong>
+                <span>{source.status === 'ready' ? '可手动维护' : source.status === 'manual' ? '手动优先' : '计划接入'}</span>
+              </div>
+              <p>{source.description}</p>
+              <small>{source.nextStep}</small>
+            </article>
+          ))}
         </div>
         <p>第一版保留外部题库池与我的精选题单结构，后续接入同步服务和 SQLite 后端。</p>
       </div>
@@ -496,6 +570,10 @@ function Settings() {
         <h3>数据模式</h3>
         <div className="mode-row"><strong>local</strong><span>浏览器本地存储，当前启用</span></div>
         <div className="mode-row muted"><strong>server</strong><span>后端 API + SQLite，后续启用</span></div>
+        <div className="storage-roadmap">
+          <strong>迁移路线</strong>
+          <span>localStorage → 数据服务层 → SQLite API → 定时题库同步</span>
+        </div>
       </div>
     </section>
   )
