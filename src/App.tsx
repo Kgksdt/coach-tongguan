@@ -23,13 +23,14 @@ import {
   type Topic,
 } from './data'
 
-type ViewKey = 'dashboard' | 'map' | 'visualize' | 'training' | 'report' | 'settings'
+type ViewKey = 'dashboard' | 'map' | 'visualize' | 'problems' | 'training' | 'report' | 'settings'
 type TopicTab = '理解' | '模板' | '易错' | '题单' | '复盘' | '备课'
 
 const viewLabels: Record<ViewKey, string> = {
   dashboard: '工作台',
   map: '知识地图',
   visualize: '原理演示',
+  problems: '题库',
   training: '训练错题',
   report: '报告',
   settings: '设置',
@@ -43,6 +44,7 @@ function App() {
   const [selectedTopicId, setSelectedTopicId] = useState('knapsack-01')
   const [topicTab, setTopicTab] = useState<TopicTab>('理解')
   const [records, setRecords] = useState<PracticeRecord[]>(() => readStorage('coach.practice.records', seedRecords))
+  const [topicNotes, setTopicNotes] = useState<Record<string, string>>(() => readStorage('coach.topic.notes', {}))
   const [dark, setDark] = useState(() => readStorage('coach.theme.dark', false))
   const [authRequired, setAuthRequired] = useState(() => readStorage('coach.auth.required', false))
   const [unlocked, setUnlocked] = useState(() => !readStorage('coach.auth.required', false))
@@ -56,6 +58,10 @@ function App() {
   useEffect(() => {
     writeStorage('coach.practice.records', records)
   }, [records])
+
+  useEffect(() => {
+    writeStorage('coach.topic.notes', topicNotes)
+  }, [topicNotes])
 
   useEffect(() => {
     writeStorage('coach.theme.dark', dark)
@@ -180,12 +186,15 @@ function App() {
             onDomainChange={setDomain}
             onChooseTopic={chooseTopic}
             onTabChange={setTopicTab}
+            note={topicNotes[selectedTopic.id] ?? ''}
+            onNoteChange={(value) => setTopicNotes((current) => ({ ...current, [selectedTopic.id]: value }))}
             onOpenVisual={() => setView('visualize')}
             onOpenTraining={() => setView('training')}
           />
         )}
 
         {view === 'visualize' && <Visualization topic={selectedTopic} />}
+        {view === 'problems' && <ProblemLibrary selectedTopic={selectedTopic} onChooseTopic={chooseTopic} />}
         {view === 'training' && <Training records={records} onAddRecord={addRecord} />}
         {view === 'report' && <Report report={report} records={records} />}
         {view === 'settings' && <Settings authRequired={authRequired} onAuthRequiredChange={updateAuthRequired} onLock={() => setUnlocked(false)} />}
@@ -311,6 +320,8 @@ function KnowledgeMap({
   onDomainChange,
   onChooseTopic,
   onTabChange,
+  note,
+  onNoteChange,
   onOpenVisual,
   onOpenTraining,
 }: {
@@ -321,6 +332,8 @@ function KnowledgeMap({
   onDomainChange: (domain: Domain) => void
   onChooseTopic: (topic: Topic) => void
   onTabChange: (tab: TopicTab) => void
+  note: string
+  onNoteChange: (value: string) => void
   onOpenVisual: () => void
   onOpenTraining: () => void
 }) {
@@ -365,7 +378,7 @@ function KnowledgeMap({
           ))}
         </div>
 
-        <TopicTabContent topic={selectedTopic} problems={selectedProblems} tab={topicTab} />
+        <TopicTabContent topic={selectedTopic} problems={selectedProblems} tab={topicTab} note={note} onNoteChange={onNoteChange} />
 
         <div className="detail-actions">
           <button className="primary-button" onClick={onOpenVisual}>打开深度演示</button>
@@ -376,7 +389,19 @@ function KnowledgeMap({
   )
 }
 
-function TopicTabContent({ topic, problems: topicProblems, tab }: { topic: Topic; problems: typeof problems; tab: TopicTab }) {
+function TopicTabContent({
+  topic,
+  problems: topicProblems,
+  tab,
+  note,
+  onNoteChange,
+}: {
+  topic: Topic
+  problems: typeof problems
+  tab: TopicTab
+  note: string
+  onNoteChange: (value: string) => void
+}) {
   if (tab === '理解') {
     return (
       <div className="info-grid">
@@ -416,7 +441,15 @@ function TopicTabContent({ topic, problems: topicProblems, tab }: { topic: Topic
   }
 
   if (tab === '复盘') {
-    return <Checklist items={['写清什么时候用', '补一条反例', '记录一道错题的重做结论']} prefix="复盘清单" />
+    return (
+      <div className="review-workspace">
+        <Checklist items={['写清什么时候用', '补一条反例', '记录一道错题的重做结论']} prefix="复盘清单" />
+        <label className="note-editor">
+          我的知识点总结
+          <textarea value={note} onChange={(event) => onNoteChange(event.target.value)} placeholder="什么时候用、模板关键点、易错点、讲给学生时的例子..." />
+        </label>
+      </div>
+    )
   }
 
   return <Checklist items={['10 分钟讲解稿', '1 个课堂例子', '2 个学生常见误区', '板书结构']} prefix="备课产物" />
@@ -448,7 +481,99 @@ function Visualization({ topic }: { topic: Topic }) {
   )
 }
 
+function ProblemLibrary({ selectedTopic, onChooseTopic }: { selectedTopic: Topic; onChooseTopic: (topic: Topic) => void }) {
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'curated' | 'external'>('all')
+  const [domainFilter, setDomainFilter] = useState<Domain | '全部'>('全部')
+
+  const visibleProblems = problems.filter((problem) => {
+    const matchSource = sourceFilter === 'all' || (sourceFilter === 'curated' ? problem.isCurated : !problem.isCurated)
+    const matchDomain = domainFilter === '全部' || problem.topicIds.some((topicId) => getTopicById(topicId).domain === domainFilter)
+    return matchSource && matchDomain
+  })
+
+  const curatedCount = problems.filter((problem) => problem.isCurated).length
+  const externalCount = problems.length - curatedCount
+
+  return (
+    <section className="problem-library">
+      <div className="panel library-summary">
+        <p className="eyebrow">Problem Pool</p>
+        <h3>题库池与精选题单</h3>
+        <p>这里把“外部题库池”和“我的精选题单”分开。动态同步以后，新题先进入题库池，再人工或半自动绑定到知识点。</p>
+        <div className="library-metrics">
+          <Metric label="全部题目" value={problems.length} />
+          <Metric label="精选题" value={curatedCount} />
+          <Metric label="题库池" value={externalCount} />
+          <Metric label="当前知识点题" value={getProblemsByTopic(selectedTopic.id).length} />
+        </div>
+      </div>
+
+      <div className="panel library-controls">
+        <div className="panel-head">
+          <div>
+            <p className="eyebrow">Filters</p>
+            <h3>筛选</h3>
+          </div>
+        </div>
+        <div className="filter-grid">
+          <label>题单类型
+            <select value={sourceFilter} onChange={(event) => setSourceFilter(event.target.value as typeof sourceFilter)}>
+              <option value="all">全部</option>
+              <option value="curated">我的精选题单</option>
+              <option value="external">外部题库池</option>
+            </select>
+          </label>
+          <label>领域
+            <select value={domainFilter} onChange={(event) => setDomainFilter(event.target.value as Domain | '全部')}>
+              <option>全部</option>
+              {domains.map((item) => <option key={item}>{item}</option>)}
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div className="panel library-list-panel">
+        <div className="panel-head">
+          <div>
+            <p className="eyebrow">Problems</p>
+            <h3>题目列表</h3>
+          </div>
+          <span className="pill">{visibleProblems.length} 题</span>
+        </div>
+        <div className="library-list">
+          {visibleProblems.map((problem) => {
+            const linkedTopics = problem.topicIds.map(getTopicById)
+            return (
+              <article key={problem.id} className="library-item">
+                <div>
+                  <span>{problem.source} · {problem.externalId ?? 'local'} · {problem.rating ?? '无 rating'}</span>
+                  <strong>{problem.title}</strong>
+                  <small>{problem.isCurated ? '我的精选题单' : '外部题库池'} · {problem.stage ?? '未分层'}</small>
+                </div>
+                <div className="topic-chip-row">
+                  {linkedTopics.map((topic) => (
+                    <button key={topic.id} onClick={() => onChooseTopic(topic)}>{topic.title}</button>
+                  ))}
+                </div>
+                <a href={problem.url} target="_blank">打开题目</a>
+              </article>
+            )
+          })}
+        </div>
+      </div>
+    </section>
+  )
+}
+
 function Training({ records, onAddRecord }: { records: PracticeRecord[]; onAddRecord: (event: FormEvent<HTMLFormElement>) => void }) {
+  const [recordFilter, setRecordFilter] = useState<'all' | 'due' | 'wrong'>('all')
+  const dueRecords = getDueReviews(records)
+  const visibleRecords = records.filter((record) => {
+    if (recordFilter === 'due') return dueRecords.some((item) => item.id === record.id)
+    if (recordFilter === 'wrong') return record.result !== 'AC'
+    return true
+  })
+
   return (
     <section className="training-grid">
       <div className="panel">
@@ -475,15 +600,22 @@ function Training({ records, onAddRecord }: { records: PracticeRecord[]; onAddRe
             <p className="eyebrow">Queue</p>
             <h3>错题与复盘队列</h3>
           </div>
+          <span className="pill">{visibleRecords.length} 条</span>
+        </div>
+        <div className="tabs record-tabs">
+          <button className={recordFilter === 'all' ? 'active' : ''} onClick={() => setRecordFilter('all')}>全部</button>
+          <button className={recordFilter === 'due' ? 'active' : ''} onClick={() => setRecordFilter('due')}>到期复盘</button>
+          <button className={recordFilter === 'wrong' ? 'active' : ''} onClick={() => setRecordFilter('wrong')}>非 AC</button>
         </div>
         <div className="record-list">
-          {records.map((record) => (
+          {visibleRecords.map((record) => (
             <article key={record.id} className="record-item">
               <strong>{record.problemTitle}</strong>
               <span>{record.result} · {getTopicById(record.topicId).title} · {record.errorType}</span>
               <p>{record.note || '暂无备注'}{record.nextReviewAt ? `；下次复盘：${record.nextReviewAt}` : ''}</p>
             </article>
           ))}
+          {visibleRecords.length === 0 && <p className="empty-state">当前筛选下没有记录。</p>}
         </div>
       </div>
     </section>
